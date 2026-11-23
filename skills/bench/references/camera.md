@@ -5,6 +5,13 @@ the scene needs an override; `snap` without options does **not** imply auto
 exposure. Capture is locked (default lock wait 5 seconds), and a snap has a total
 20-second deadline. A truncated JPEG is retried once by the server, then fails.
 
+If v4l2-ctl fails or the device disappears, the server waits up to 5 seconds for
+the configured path to be openable and retries the exposure controls and capture
+once, logging on stderr. This applies to snap, snap-stats, each seq frame and
+burst, under the original deadline and lock. Timeouts are not retried, a second
+failure is returned unchanged, and no USB reset is attempted. The separate
+truncated-JPEG retry does not replenish the device retry budget.
+
 ```sh
 ssh bench-agent snap > overview.jpg
 ssh bench-agent snap exposure=auto res=640x480 > small.jpg

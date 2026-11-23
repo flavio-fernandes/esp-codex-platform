@@ -119,6 +119,7 @@ def test_hanging_v4l2_ctl_times_out_with_3(cam, monkeypatch, capsys):
     assert time.monotonic() - started < 4
     assert "camera timeout" in capsys.readouterr().err
     assert not cam.out.exists()
+    assert len(cam.calls()) == 1  # a timeout must not start device recovery
     with locks.camera_lock():  # released after the timeout
         pass
 
@@ -210,6 +211,116 @@ def test_stats_usage(cam, tmp_path):
     assert camera.main([]) == 2 and camera.main(["record"]) == 2
 
 
+@pytest.mark.parametrize("verb", ["snap", "burst"])
+@pytest.mark.parametrize("mode", ["control-once", "stream-once"])
+def test_reenumeration_retries_whole_capture(cam, tmp_path, capsys, verb, mode):
+    cam.mode(mode)
+    args = ["snap", str(cam.out)] if verb == "snap" else ["burst", str(tmp_path / "b"), "1"]
+    assert camera.main(args) == 0
+    result = capsys.readouterr()
+    assert result.err.count("camera re-enumerated, retried once") == 1
+    assert result.out == ("" if verb == "snap" else "1\n")
+    controls = [c for c in cam.calls() if "auto_exposure=1" in c]
+    assert len(controls) == 2
+    assert len(cam.captures()) == (2 if mode == "stream-once" else 1)
+
+
+def test_reenumeration_second_failure_is_final(cam, capsys):
+    cam.mode("control-twice")
+    assert camera.main(["snap", str(cam.out)]) == 1
+    assert len(cam.calls()) == 2
+    assert capsys.readouterr().err.count("camera re-enumerated, retried once") == 1
+    assert not cam.out.exists()
+
+
+def test_missing_device_returns_after_one_second(cam, capsys):
+    import threading
+    os.unlink(cam.device)
+    timer = threading.Timer(1, Path(cam.device).touch)
+    timer.start()
+    try:
+        started = time.monotonic()
+        assert camera.main(["snap", str(cam.out)]) == 0
+        assert 1 <= time.monotonic() - started < 4
+        assert capsys.readouterr().err.count("camera re-enumerated, retried once") == 1
+    finally:
+        timer.join()
+
+
+def test_missing_device_wait_is_bounded(cam):
+    os.unlink(cam.device)
+    started = time.monotonic()
+    assert camera.main(["snap", str(cam.out)]) == 2
+    assert 5 <= time.monotonic() - started < 7
+    assert cam.calls() == []
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_retry_obeys_original_deadline(cam, monkeypatch, capsys, missing):
+    cam.mode("retry-hang")
+    if missing:
+        os.unlink(cam.device)
+    monkeypatch.setenv("BENCH_CAMERA_SNAP_TIMEOUT", "0.7")
+    started = time.monotonic()
+    assert camera.main(["snap", str(cam.out)]) == 3
+    assert time.monotonic() - started < 1.5
+    assert len(cam.calls()) == (0 if missing else 2)
+    assert capsys.readouterr().err.count("camera re-enumerated, retried once") <= 1
+
+
+def test_lock_held_through_wait_and_retry(cam, monkeypatch):
+    cam.mode("control-once")
+    real = camera.check_device
+    seen = []
+
+    def probe(conf):
+        # A separate CLI process must see busy on every readiness check,
+        # including inside the wait, and before the second capture.
+        result = subprocess.run(
+            [sys.executable, str(TESTS.parent / "bin/bench-camera"), "snap", str(cam.out)],
+            env={**os.environ, "BENCH_CAMERA_LOCK_WAIT": "0"},
+            capture_output=True, timeout=3, check=False)
+        seen.append(result.returncode)
+        return real(conf)
+
+    monkeypatch.setattr(camera, "check_device", probe)
+    assert camera.main(["snap", str(cam.out)]) == 0
+    assert len(seen) >= 3 and set(seen) == {65}
+
+
 def test_stats_threshold_is_bounded(tmp_path):
     (tmp_path / "x.jpg").write_bytes(b"")
     assert camera.main(["stats", str(tmp_path / "x.jpg"), "threshold=256"]) == 2
+
+
+def test_existing_device_must_be_openable(cam, monkeypatch):
+    real_open = camera.os.open
+    attempts = []
+
+    def opening(path, flags, *args, **kwargs):
+        if str(path) == cam.device:
+            attempts.append(flags)
+            if len(attempts) <= 2:
+                raise OSError("device still re-enumerating")
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(camera.os, "open", opening)
+    assert camera.main(["snap", str(cam.out)]) == 0
+    assert len(attempts) == 4
+    assert all(flags & os.O_NONBLOCK for flags in attempts)
+
+
+def test_jpeg_retry_does_not_replenish_device_retry(cam, monkeypatch, capsys):
+    calls = []
+
+    def capture(conf, count, out, deadline):
+        calls.append(out)
+        if len(calls) in (1, 3):
+            raise camera.Failed(camera.FAILED, "device disappeared")
+        Path(out).write_bytes(b"\xff\xd8truncated")
+
+    monkeypatch.setattr(camera, "capture", capture)
+    assert camera.main(["snap", str(cam.out)]) == 1
+    assert len(calls) == 3
+    assert capsys.readouterr().err.count("camera re-enumerated, retried once") == 1
+    assert not cam.out.exists()

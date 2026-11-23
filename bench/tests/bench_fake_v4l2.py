@@ -15,7 +15,15 @@ with open(state / "calls.jsonl", "a") as log:
     log.write(json.dumps(sys.argv[1:]) + "\n")
 mode = os.environ.get("FAKE_V4L2_MODE", "good")
 args = dict(arg[2:].split("=", 1) for arg in sys.argv[1:] if arg.startswith("--") and "=" in arg)
-if mode == "hang":
+calls = len((state / "calls.jsonl").read_text().splitlines())
+if mode in ("control-once", "control-twice", "retry-hang") and calls <= (2 if mode == "control-twice" else 1):
+    sys.stderr.write("unknown control 'auto_exposure'\n")
+    sys.exit(1)
+if mode == "stream-once" and "stream-to" in args and not (state / "failed").exists():
+    (state / "failed").touch()
+    Path(args["stream-to"]).write_bytes(b"partial stream")
+    sys.exit(1)
+if mode == "hang" or mode == "retry-hang":
     subprocess.Popen(["sleep", "300"])
     sys.stderr.write("<<<")
     sys.stderr.flush()

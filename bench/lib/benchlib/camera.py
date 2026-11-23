@@ -170,6 +170,44 @@ def split_frames(data):
 def check_device(conf):
     if not os.path.exists(conf["device"]):
         raise Failed(USAGE, f"camera device not found: {conf['device']}")
+    try:
+        fd = os.open(conf["device"], os.O_RDWR | os.O_NONBLOCK)
+    except OSError as exc:
+        raise Failed(USAGE, f"camera device not openable: {exc}") from None
+    os.close(fd)
+
+
+class CaptureRetry:
+    """One device recovery per operation, shared by the JPEG attempts under the lock."""
+    def __init__(self):
+        self.used = False
+
+    def capture(self, conf, count, out, deadline):
+        while True:
+            try:
+                deadline.left()
+                check_device(conf)
+                # Never let a failed stream's bytes survive into another attempt.
+                Path(out).write_bytes(b"")
+                capture(conf, count, out, deadline)
+                return
+            except Failed as exc:
+                if self.used or exc.code not in (FAILED, USAGE):
+                    raise
+                self.used = True
+                give_up = time.monotonic() + 5
+                while True:
+                    left = deadline.left()
+                    try:
+                        check_device(conf)
+                        break
+                    except Failed:
+                        remaining = give_up - time.monotonic()
+                        if remaining <= 0:
+                            raise
+                        time.sleep(min(0.1, remaining, left))
+                deadline.left()
+                log("camera re-enumerated, retried once")
 
 
 def snap(out, opts):
@@ -177,14 +215,14 @@ def snap(out, opts):
     out = Path(out)
     if not out.parent.is_dir():
         raise Failed(USAGE, f"no directory for {out}")
-    check_device(conf)
     deadline = Deadline(seconds_env("BENCH_CAMERA_SNAP_TIMEOUT", 20))
     lock = lock_camera(deadline, seconds_env("BENCH_CAMERA_LOCK_WAIT", 5))
     fd, tmp = tempfile.mkstemp(prefix=".snap.", suffix=".jpg", dir=out.parent)
     os.close(fd)
     try:
+        retry = CaptureRetry()
         for attempt in (1, 2):
-            capture(conf, 1, tmp, deadline)
+            retry.capture(conf, 1, tmp, deadline)
             image = complete_jpeg(Path(tmp).read_bytes())
             if image:
                 Path(tmp).write_bytes(image)
@@ -205,7 +243,6 @@ def burst(outdir, count, opts):
         raise Failed(USAGE, f"usage: burst OUTDIR COUNT(1-{MAX_BURST}) [opts]")
     count = int(count)
     conf = parse_opts(opts, {"exposure", "res", "skip"}, settings())
-    check_device(conf)
     outdir = Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)
     # Same budget as a snap, plus half a second per frame (low light drops the frame rate).
@@ -213,7 +250,7 @@ def burst(outdir, count, opts):
     lock = lock_camera(deadline, seconds_env("BENCH_CAMERA_LOCK_WAIT", 5))
     stream = outdir / "stream.mjpg"
     try:
-        capture(conf, count, stream, deadline)
+        CaptureRetry().capture(conf, count, stream, deadline)
         frames = split_frames(stream.read_bytes())
     finally:
         lock.__exit__(None, None, None)
