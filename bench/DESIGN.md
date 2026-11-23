@@ -313,6 +313,13 @@ Details fixed by the implementation (`benchlib.usbguard`, `bench/sbin/bench-usb`
 - Every v4l2-ctl call runs under `timeout`. Total `snap` ≤ 20 s.
 - `camera.lock` is held for the whole capture.
 - A JPEG missing its EOI marker is retried once.
+- On a v4l2-ctl failure (1) or missing/unopenable device (2), wait up to 5 s for the
+  configured path to be openable, then retry exposure controls and the whole capture once.
+  The original deadline and camera lock cover the wait and retry; a timeout (3) is never
+  retried. One stderr line announces the retry; stdout remains data-only. A second failure
+  keeps its exit code. This device retry budget is shared across a snap's JPEG attempts.
+  Agent `snap`, `snap-stats` and each `seq` frame use snap; `burst` uses the same recovery.
+  No USB reset or sysfs write is performed.
 - `stats`: the PIL mean colour of lit pixels, as in the old tool.
 
 Details fixed by the implementation (`benchlib.camera`):

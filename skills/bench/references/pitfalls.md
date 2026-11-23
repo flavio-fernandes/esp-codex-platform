@@ -31,6 +31,8 @@
   identities when publishing. Camera exposure/phase can conceal a working board.
 - **Deployment is separate.** Editing a checkout does not update installed bench
   services or agent skills. Operators deploy reviewed changes and check drift.
+- **Camera re-enumeration is transient.** A disappearing device can report an
+  unknown exposure control; the server retries the whole capture once, not USB resets.
 
 ## History (not current instructions)
 
