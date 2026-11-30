@@ -31,9 +31,16 @@ outside is refused with 2. Do not assume a camera supports focus controls.
   off **or underexposed**, not proof the firmware failed. It captures a new image;
   it is not statistics for the preceding snap.
 - **Timing.** Use seq/burst for changing displays; avoid sampling at the exact
-  firmware cycle period or you may repeatedly catch only one phase.
+  firmware cycle period or you may repeatedly catch only one phase. For an LED
+  chase, compare the dominant channel and its peak location within a tight crop
+  of the LED row across frames; changing color alone does not prove motion.
+  Share a contact sheet of equipment crops rather than the raw sequence.
 - **Debugging.** Change one visible thing at a time; keep backlight consistent.
 - **Inspect.** Open every cited photo, read the fresh nonce and describe uncertainty
-  honestly (for example, a blurred digit). Stats alone cannot prove rendered text.
+  honestly (for example, a blurred digit). Stats or a grayscale ASCII rendering
+  alone cannot prove rendered text. If the current session has no image-capable
+  tool, try a local vision or OCR path on a crop of just the equipment; keep
+  full-room frames private. If the text is still unreadable, report photo capture
+  and display verification as separate results.
 - **Privacy.** Frames can show the room. Keep photos private and untracked; never
   publish automatically. No focus or exposure adjustment repairs bad framing.

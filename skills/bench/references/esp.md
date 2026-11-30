@@ -50,6 +50,50 @@ uses bounded reset-aware retries and settling time, and reports an application
 that never returns as 71 after a write. No client-side retry loops or manual
 GPIO BOOT/EN forcing. For failures capture health/status/tail; request physical
 recovery if required. Never bypass the restricted interface.
+Do not infer an ESP chip from a USB-UART bridge, or infer a board from the last
+slot logs. A native USB board can appear as `kind=unknown` in its application
+and `esp-usb` in ROM. If a MagTag (ESP32-S2) cannot be identified remotely, have
+the operator hold BOOT/DFU, tap RESET, then release BOOT/DFU. Recheck `status`
+and use `flash-id` only after `esp-usb` appears. The probe can reset the board
+back into its application. `esp-save`/`write-flash` run their own identity
+probe first; a successful identity line does not mean the USB tty survives
+that probe. If the tty disappears before the data phase, stop, discard any
+partial backup, and recheck the slot. Do not use repeated `flash-id` calls to
+check ROM readiness; use `status` so the check itself doesn't reset it. For a
+MagTag that drops out of ROM during the flash helper's preflight, have the
+operator keep the physical BOOT button held through a single approved write
+so it re-enters ROM after the probe's watchdog reset. The final watchdog reset
+can also land in ROM. After a verified write, treat rc=71 as missing app-tty
+evidence, even if the helper says “still in ROM.” ESP32-S2 can report USB
+VID:PID `303a:0002` while the app emits logs. Check the fresh display marker
+or another build-specific behavior before asking for a physical reset. A fresh
+app log or marker is stronger evidence than the USB ID or the helper's guess.
+Do not use `flash-id` to exit ROM. `usb-reset` can re-enumerate the port without
+resetting the MCU or cycling VBUS. If independent checks establish the board
+is stuck in download mode, request a physical reset or cold boot with BOOT
+released rather than another flash or a shared-hub reset. If
+`usb-reset` refuses a mass-storage interface, do not bypass it: CircuitPython
+and UF2 bootloaders can expose USB storage.
+
+For MagTag e-paper bring-up, identify the panel revision independently of the
+ESP32-S2 and flash size. The original uses GDEW029T5/IL0373 (ESPHome documents
+`gdew029t5`, with GPIO5 `inverted: true` because the original BUSY is active
+low); later panels use SSD1680, with panel-specific offsets. Do not assume a
+generic 2.9-inch Waveshare model is equivalent. A completed flash or
+black e-paper alone is not proof that the display lambda drew the new frame.
+After a physical reboot, check the display independently of native-USB serial.
+`open=no` or a missed heartbeat does not by itself prove the board stayed in ROM.
+A legible new greeting confirms the requested display change, but do not claim
+nonce or serial verification unless you can actually read the matching value.
+
+For the MagTag's four NeoPixels, data is GPIO1 and power enable is active-low
+GPIO21. In ESPHome, pair `esp32_rmt_led_strip` (four WS2812, GRB) with an
+inverted GPIO21 `power_supply`. Camera evidence of the new animation verifies
+application behavior even if the helper reports 71 and serial stays closed.
+If the previous build already showed the same animation, motion alone cannot
+identify the new build. Verify a fresh visible marker or a behavior unique to
+it; testing physical button mappings requires actual button presses.
+
 ## Wi-Fi for ESPHome images
 
 Images are built without credentials (`wifi: ap: {}` + `improv_serial:`, no `!secret`). After
