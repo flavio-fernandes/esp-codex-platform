@@ -110,12 +110,12 @@ Interpret codes in the context of the verb; the client preserves server codes.
 | 68 | picotool/esptool/hub-switch tool failure |
 | 69 | Held by another client |
 | 70 | Wrong board kind |
-| 71 | Application did not come back after flashing |
+| 71 | No application evidence after a write (ESP32-S2 `303a:0002` is ROM or a USB-CDC app; decided by output on a monitored slot) |
 | 255 | SSH transport/authentication failure: client reports OFF |
 
 A successful flash verifies programming, not display behavior. Check fresh logs
 and view the image. Native-USB ESP monitoring is off by default; do not mistake
-that policy for a fault. A board found in BOOTSEL stays there after info/save;
+that policy for a fault (`status` shows `serial=NOT-MONITORED`, serial-wait/-follow refuse). A board found in BOOTSEL stays there after info/save;
 loading firmware is what starts its application.
 
 ## Evidence and maintenance

@@ -49,9 +49,11 @@ def test_all_good(good):
         "throttled": "0x0", "temp_c": 42.0, "disk_free_pct": 50.0, "hub_present": True,
         "camera_present": True, "slots": {
             "SLOT1": {"present": True, "kind": "rp2", "tty": "/dev/ttyACM0",
-                      "serial_service": "active", "open": True, "paused": False},
+                      "serial_service": "active", "open": True, "paused": False,
+                      "monitor": "auto", "unmonitored": None},
             "SLOT2": {"present": False, "kind": None, "tty": None,
-                      "serial_service": "active", "open": False, "paused": False}},
+                      "serial_service": "active", "open": False, "paused": False,
+                      "monitor": "auto", "unmonitored": None}},
         "kernel": {"error -71": 0, "error -110": 0, "USB disconnect": 1, "over-current": 0},
         "holds": {}, "locks_busy": [], "idle": True, "problems": [], "notes": []}
 

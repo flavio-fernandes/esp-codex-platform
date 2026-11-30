@@ -37,13 +37,16 @@ TOOL_PROBE_TIMEOUT = 5
 HELP = """\
 bench-agent verbs (ssh bench-agent <verb> ...):
   help                                   this text
-  status                                 slots (kind present open paused hold), camera, tool versions
+  status                                 slots (kind present monitor open paused hold), camera, tools
   health [--json]                        bench-health verdict; its exit code is passed through
   history [N]                            last N (1-200, default 20) flash-history records, JSON lines
-  serial-tail SLOTn [lines]              last lines (0-1000, default 50) of the slot's serial buffer
+  serial-tail SLOTn [lines]              last lines (0-1000, default 50) of the slot's serial buffer;
+                                         `--- bench: ... ---` lines mark attach/detach/options
   serial-wait SLOTn SECONDS PATTERN      wait <=300 s for PATTERN (may contain spaces) in new lines;
                                          JSON result; exit 0 on a match, 1 otherwise
   serial-follow SLOTn SECONDS            stream new serial lines for <=600 s
+                                         serial-wait/-follow exit 1 on a slot bench-serial does not
+                                         read (status: serial=NOT-MONITORED); serial-tail warns
   serial-write SLOTn TEXT                send TEXT + CRLF
   reset SLOTn                            EN reset (esp-uart only)
   snap [exposure=auto|N] [res=WxH]       one JPEG on stdout
@@ -64,7 +67,7 @@ bench-agent verbs (ssh bench-agent <verb> ...):
   release SLOTn                          drop your hold
 Exit codes: 0 ok, 1 failed, 2 refused/usage, 3 camera timeout, 4 truncated JPEG, 65 busy,
 66 absent, 67 never reached BOOTSEL, 68 tool failed, 69 held by another client, 70 wrong kind,
-71 application did not come back."""
+71 no application evidence after a write (on ESP32-S2, 303a:0002 is ROM OR a USB-CDC app)"""
 
 
 class Refuse(Exception):
@@ -213,11 +216,14 @@ class Shell:
         for label, slot in slots.items():
             device = usbdev.resolve(slot["path"])
             fields = [f"{label:<7}", f"path={slot['path']}", f"kind={device['kind'] if device else '-'}",
-                      f"present={'yes' if device else 'no'}"]
+                      f"present={'yes' if device else 'no'}", f"monitor={slot['monitor']}"]
             try:
                 state = serialclient.state(label)
                 fields += [f"open={'yes' if state.get('open') else 'no'}",
                            f"paused={'by ' + str(state.get('paused_by')) if state.get('paused') else 'no'}"]
+                if state.get("unmonitored"):
+                    # open=no alone read like a fault (2026-11-30): say it is policy, and serial-* refuse.
+                    fields.append("serial=NOT-MONITORED")
             except serialclient.NotRunning:
                 fields.append("serial=not-running")
             except (serialclient.ProtocolError, OSError, ValueError) as exc:
@@ -280,8 +286,11 @@ class Shell:
         self.arity(words, 1, 2, "serial-tail SLOTn [lines]")
         slot, _ = self.slot(words[1])
         lines = self.number(words[2], 0, 1000, "lines") if len(words) > 2 else 50
-        for line in self.serial(serialclient.tail, slot, lines):
+        warnings = []
+        for line in self.serial(serialclient.tail, slot, lines, warnings):
             print(line.get("text", ""))
+        for warning in warnings:
+            say(f"WARNING: {warning}")
         return OK
 
     def v_serial_wait(self, words):

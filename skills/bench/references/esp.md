@@ -63,11 +63,13 @@ check ROM readiness; use `status` so the check itself doesn't reset it. For a
 MagTag that drops out of ROM during the flash helper's preflight, have the
 operator keep the physical BOOT button held through a single approved write
 so it re-enters ROM after the probe's watchdog reset. The final watchdog reset
-can also land in ROM. After a verified write, treat rc=71 as missing app-tty
-evidence, even if the helper says “still in ROM.” ESP32-S2 can report USB
-VID:PID `303a:0002` while the app emits logs. Check the fresh display marker
-or another build-specific behavior before asking for a physical reset. A fresh
-app log or marker is stronger evidence than the USB ID or the helper's guess.
+can also land in ROM. An ESP32-S2 app that logs over USB-CDC keeps USB VID:PID
+`303a:0002`, the same as ROM download mode, so the ID cannot tell them apart.
+After a write the helper decides by application output: on a `monitor=on` slot
+a printing app gives rc 0 plus a note. rc=71 "only 303a:0002 is there" means
+no output was seen, often only because the slot is not monitored. Check the
+fresh display marker or another build-specific behavior before asking for a
+physical reset. A fresh app log or marker is stronger evidence than the USB ID.
 Do not use `flash-id` to exit ROM. `usb-reset` can re-enumerate the port without
 resetting the MCU or cycling VBUS. If independent checks establish the board
 is stuck in download mode, request a physical reset or cold boot with BOOT

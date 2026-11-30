@@ -58,13 +58,16 @@ def state(slot):
         return _read(stream)
 
 
-def tail(slot, n):
-    """Return up to n buffered line dictionaries, oldest first (n <= 1000)."""
+def tail(slot, n, warnings=None):
+    """Return up to n buffered line dictionaries, oldest first (n <= 1000). A warning from the
+    owner (the slot is not monitored, so the lines are not live) is appended to `warnings`."""
     with _request(slot, {"op": "tail", "lines": n}) as stream:
         result = []
         while True:
             value = _read(stream)
             if value.get("end"):
+                if warnings is not None and value.get("warning"):
+                    warnings.append(str(value["warning"]))
                 return result
             result.append(value)
 
