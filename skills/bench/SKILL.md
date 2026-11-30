@@ -165,7 +165,7 @@ Interpret codes per verb; SSH preserves server codes.
 | 65 / 66 | Busy / absent (including no return after USB reset) |
 | 67 / 68 | Never reached BOOTSEL / external tool failed |
 | 69 / 70 | Held by another client / wrong board kind |
-| 71 | Application did not come back after flashing |
+| 71 | Helper did not confirm the application tty after flashing; check build-specific evidence independently |
 | 255 | SSH transport/authentication failure: OFF, not proof of a broken board |
 
 ## References and canonical installation
