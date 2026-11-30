@@ -311,7 +311,7 @@ def test_bad_flash_bytes_env_is_usage_not_a_traceback(bench, monkeypatch, size):
 
 def test_entry_point_usage():
     script = TESTS.parent / "bin/bench-flash-rp2"
-    result = subprocess.run([str(script), "load", "SLOT1"], capture_output=True, text=True,
+    result = subprocess.run([sys.executable, "-I", str(script), "load", "SLOT1"], capture_output=True, text=True,
                             timeout=30, check=False)
     assert result.returncode == 2 and "need one" in result.stderr
 

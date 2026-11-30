@@ -48,7 +48,9 @@ SLOT4 1-1.1.4 monitor=auto
 Labels and paths must be unique. Options are only `monitor=auto|on|off` and
 `baud=N`. Auto monitors RP2 and ESP UART bridges, not native-USB ESP boards.
 Enable `monitor=on` for native USB only after proving that opening its CDC
-port does not upset the application. Kind is detected each time from VID:PID.
+port does not upset the application. bench-serial picks up an edit to
+slots.conf within a poll; no restart is needed. Kind is detected each time from VID:PID.
+`ssh bench-agent status` shows each slot's `monitor=` and flags `serial=NOT-MONITORED`.
 
 Copy `bench/config/bench.env.example` to `/etc/bench/bench.env`, then edit it.
 It is **literal KEY=VALUE, not shell syntax**: do not add quotes to a space-separated

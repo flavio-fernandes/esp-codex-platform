@@ -64,6 +64,10 @@ SLOT6     1-1.3
 - Options: `monitor=auto|on|off` (default `auto`: open for rp2 and esp-uart, not for esp-usb),
   `baud=N` (default 115200).
 - Parse errors are fatal with the line number. Unknown keys are errors.
+- bench-serial re-reads slots.conf when its mtime/size changes (checked each poll): a changed
+  `monitor`/`baud`/path applies within one poll, with no restart. A reload that fails keeps the
+  previous options and logs why. Before 2026-11-30 the options were read once at start, so
+  `monitor=on` silently needed `systemctl restart bench-serial@SLOTn`.
 
 ## Device resolution and kind
 
@@ -91,7 +95,17 @@ SLOT6     1-1.3
     attach and held, never reopened per client.
   - `esp-usb`: not opened unless `monitor=on`.
 - Hot-plug: poll the port every 100 ms (sysfs only, no udev dependency). Reopen as soon as a tty
-  appears. Record `attach` and `detach` events in the log.
+  appears. `resolve` lists only the directories where the kernel puts ttys and disks: a full
+  rglob of every interface cost 11 ms per poll for an ESP32-S2, ~11% of an Argon core per occupied
+  slot (2026-11-30). It now takes ~1 ms.
+- Events: attach, detach (when vid:pid/kind/product change) and options reloads are published in
+  the line stream as `--- bench: ... ---` lines with `"event": true`, as well as in the log.
+  `tail` and `follow` show them, so a reader can see where one board's output ends; `wait` never
+  matches them (a `first-line` wait with pattern "" must not report one).
+- A slot whose present device will never be opened (kind esp-usb under `monitor=auto`, `unknown`,
+  or `monitor=off`; not rp2-bootsel, which is transient) is **unmonitored**: `state` carries
+  `monitor` and `unmonitored` (the reason). `wait`/`follow` answer `not-monitored` instead of
+  running out their time with no output, and `tail` ends with a `warning`.
 - Every received line gets `seq` (monotonic per process), `ts` (UTC ISO8601, ms), and `text`
   (decoded utf-8, `errors=replace`, CR stripped). Partial lines are flushed after 500 ms idle.
   No line exceeds 4 KiB: a longer one, with or without its newline, is published in 4 KiB pieces
@@ -226,10 +240,14 @@ Details fixed by the implementation (`benchlib.espflash`):
   it settles `BENCH_ESP_USB_SETTLE` (8) s, because the old tty lingers before re-enumerating. The
   old tool's GPIO BOOT/EN forcing is not ported (no GPIO wiring on this bench). esp-uart: one run.
 - Then it waits up to `BENCH_ESP_APP_WAIT` (20) for an application tty at the path (the ESP32-S2
-  ROM `303a:0002` does not count). After a successful write its absence is 71 (saying "still in ROM
-  download mode" when only the ROM is there); after other verbs it is a note. The pause closes and,
-  for `write-flash`, the first line is reported as for RP2 (`BENCH_ESP_OPEN_WAIT` 15,
-  `BENCH_ESP_LINE_WAIT` 5).
+  ROM `303a:0002` does not count). After a successful write its absence is 71; after other verbs it
+  is a note. **Exception:** if only a `303a:0002` tty is there, the board may be in ROM download
+  mode *or* an S2 application logging over USB-CDC (ESPHome `hardware_uart: USB_CDC` reuses the ROM
+  USB stack and its ID; MagTag, 2026-11-30). That case is decided by the first line: output means
+  rc 0 plus a note, none means 71 ("only 303a:0002 is there ... cannot tell which"). The pause
+  closes and, for `write-flash`, the first line is reported as for RP2 (`BENCH_ESP_OPEN_WAIT` 15,
+  `BENCH_ESP_LINE_WAIT` 5). If the owner reports the slot unmonitored, the helper notes that and
+  does not wait for a reopen that cannot happen.
 - No tty at all is 66. Each esptool run is bounded by `BENCH_ESP_TOOL_TIMEOUT` (900). The pause is
   taken as `bench-flash-esp <client>`, with the same busy/no-owner rules as RP2. History verbs are
   `esp-chip-id|esp-flash-id|esp-read-flash|esp-write-flash`, with sha256/size of the written file or

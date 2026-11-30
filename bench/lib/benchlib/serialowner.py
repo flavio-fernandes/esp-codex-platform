@@ -30,6 +30,22 @@ def monitor_allowed(kind, monitor):
                                  (kind == "esp-usb" and monitor == "on"))
 
 
+def unmonitored_reason(kind, monitor):
+    """Why bench-serial will never read this device, or None. rp2-bootsel is transient (a flash
+    in progress), so it is not a reason: a wait issued during a flash must keep waiting.
+    Before 2026-11-30 follow/wait on such a slot ran out their time and reported success with no
+    output, and tail replayed whatever the previous board had printed."""
+    if kind is None or kind == "rp2-bootsel" or monitor_allowed(kind, monitor):
+        return None
+    if monitor == "off":
+        return "monitor=off in slots.conf"
+    if kind == "esp-usb":
+        return ("native-USB ESP (esp-usb) is not opened under monitor=auto; an administrator sets "
+                "monitor=on for this slot after proving the board tolerates an open "
+                "(docs/native-usb-recovery.md)")
+    return f"kind {kind} is never opened"
+
+
 def open_serial(device, baud, factory=serial.Serial):
     """Configure modem lines before open; never construct with a port argument."""
     tty = factory()
@@ -58,6 +74,7 @@ class SerialOwner:
                  serial_factory=serial.Serial, resolver=usbdev.resolve):
         self.slot = config.validate_slot(slot)
         self.options = config.load_slots()[slot]
+        self.options_stamp = self._options_stamp()
         self.socket_path = config.root("run") / (slot + ".sock")
         log_path = config.root("state") / "serial" / (slot + ".log")
         log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -79,6 +96,44 @@ class SerialOwner:
         self.clients = set()
         self.workers = []
 
+    @staticmethod
+    def _options_stamp():
+        try:
+            st = (config.root("etc") / "slots.conf").stat()
+            return (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return None
+
+    def _reload_options(self):
+        """Apply slots.conf edits without a restart (2026-11-30: setting monitor=on for a
+        native-USB slot did nothing until bench-serial@SLOTn was restarted by hand)."""
+        stamp = self._options_stamp()
+        if stamp == self.options_stamp:
+            return
+        self.options_stamp = stamp
+        try:
+            options = config.load_slots()[self.slot]
+        except (OSError, ValueError, KeyError) as exc:
+            self._log(f"slots.conf reload failed, keeping the previous options: {exc}")
+            return
+        if options == self.options:
+            return
+        self._event("options " + " ".join(f"{k}={options[k]}" for k in sorted(options)))
+        if options["path"] != self.options["path"] or options["baud"] != self.options["baud"] or \
+                not (self.device and monitor_allowed(self.device["kind"], options["monitor"])):
+            self._close()  # reopened (or not) on the next pass under the new options
+        self.options = options
+
+    def _event(self, text):
+        """A bench event (attach, detach, options) in the line stream: tail and follow show it,
+        so a reader can see where one board's output ends; wait never matches it."""
+        self._publish(f"--- bench: {text} ---".encode(), event=True)
+
+    @staticmethod
+    def _describe(device):
+        return (f"{device['vid']}:{device['pid']} kind={device['kind']}"
+                + (f" product={device['product']}" if device.get("product") else ""))
+
     def _log(self, text, ts=None):
         self.log.handle(logging.LogRecord("bench.serial", logging.INFO, "", 0,
                                          f"{ts or timestamp()} {text}", (), None))
@@ -90,10 +145,12 @@ class SerialOwner:
         for start in range(0, max(len(raw), 1), MAX_LINE):
             self._publish(raw[start:start + MAX_LINE])
 
-    def _publish(self, raw):
+    def _publish(self, raw, event=False):
         self.seq += 1
         line = {"seq": self.seq, "ts": timestamp(),
                 "text": raw.decode("utf-8", errors="replace").replace("\r", "")}
+        if event:
+            line["event"] = True
         self.ring.append(line)
         self._log(line["text"], line["ts"])
         self.cv.notify_all()
@@ -113,14 +170,19 @@ class SerialOwner:
         while not self.stop_event.is_set():
             with self.cv:
                 try:
+                    self._reload_options()
                     device = self.resolve(self.options["path"])
                     if device != self.device:
                         self._close()
-                        if self.device is not None:
-                            self._log("detach")
+                        if self.device is not None and (device is None or
+                                                        self._describe(device) != self._describe(self.device)):
+                            self._event("detach " + self._describe(self.device))
+                        if device is not None and (self.device is None or
+                                                   self._describe(device) != self._describe(self.device)):
+                            reason = unmonitored_reason(device["kind"], self.options["monitor"])
+                            self._event("attach " + self._describe(device) +
+                                        (f" NOT MONITORED: {reason}" if reason else ""))
                         self.device = device
-                        if device is not None:
-                            self._log("attach")
                     if (self.tty is None and self.pause_token is None and device and
                             device["tty"] and monitor_allowed(device["kind"], self.options["monitor"])):
                         self.tty = open_serial(device, self.options["baud"], self.factory)
@@ -141,7 +203,7 @@ class SerialOwner:
                             self.partial.clear()
                 except (OSError, ValueError, serial.SerialException) as exc:
                     self._close()
-                    self._log(f"detach: {exc}")
+                    self._event(f"detach: {exc}")
                     self.device = None
                 self.cv.notify_all()
                 self.cv.wait_for(self.stop_event.is_set, timeout=self.poll_interval)
@@ -153,6 +215,9 @@ class SerialOwner:
         with self.cv:
             return {"ok": True, "present": self.device is not None,
                     "kind": self.device["kind"] if self.device else None,
+                    "monitor": self.options["monitor"],
+                    "unmonitored": unmonitored_reason(self.device["kind"] if self.device else None,
+                                                      self.options["monitor"]),
                     "tty": self.device["tty"] if self.device else None,
                     "open": self.tty is not None and self.reader is not None and self.reader.is_alive(),
                     "paused": self.pause_token is not None, "paused_by": self.paused_by,
@@ -183,12 +248,20 @@ class SerialOwner:
         if self.tty is None:
             raise RequestError("not-open", "monitor is not open")
 
+    def _refuse_unmonitored(self):
+        with self.cv:
+            reason = unmonitored_reason(self.device["kind"] if self.device else None,
+                                        self.options["monitor"])
+        if reason:
+            raise RequestError("not-monitored", f"{self.slot} is not read by bench-serial: {reason}")
+
     def _stream(self, conn, req, op):
         seconds = self._number(req, "timeout" if op == "wait" else "seconds",
                                None if op == "wait" else 600)
         pattern = req.get("pattern")
         if op == "wait" and not isinstance(pattern, str):
             raise RequestError("bad-request", "pattern must be a string")
+        self._refuse_unmonitored()
         with self.cv:
             cursor = (self._number(req, "since_seq", integer=True)
                       if op == "wait" and "since_seq" in req else self.seq)
@@ -203,7 +276,7 @@ class SerialOwner:
             for line in lines:
                 cursor = line["seq"]
                 if op == "wait":
-                    if pattern in line["text"]:
+                    if not line.get("event") and pattern in line["text"]:
                         self._send(conn, {"ok": True, "matched": True, "line": line})
                         return
                 else:
@@ -225,7 +298,14 @@ class SerialOwner:
                 lines = list(self.ring)[-n:] if n else []
             for line in lines:
                 self._send(conn, line)
-            self._send(conn, {"ok": True, "end": True})
+            with self.cv:
+                reason = unmonitored_reason(self.device["kind"] if self.device else None,
+                                            self.options["monitor"])
+            self._send(conn, {"ok": True, "end": True, **({"warning": f"{self.slot} is not read by "
+                                                                       f"bench-serial ({reason}); these "
+                                                                       "lines are not live and may come "
+                                                                       "from an earlier board"}
+                                                          if reason else {})})
         elif op in {"wait", "follow"}:
             self._stream(conn, req, op)
         elif op == "pause":

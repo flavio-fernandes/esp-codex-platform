@@ -33,7 +33,11 @@ Do not install another serial owner, open its tty directly or request an admin
 shell from an agent. There is no automatic GPIO BOOT/EN fixture wiring.
 
 Native-USB monitoring is off under `monitor=auto`; an administrator may choose
-`monitor=on` only after proving safe behavior. `reset` supports ESP UART bridges,
+`monitor=on` only after proving safe behavior (it applies without a restart).
+Proven so far: Adafruit MagTag (ESP32-S2, ESPHome USB-CDC logger), opened with
+DTR/RTS low and logging normally on 2026-11-30. Until a slot is monitored,
+`serial-wait`/`serial-follow` refuse with `not-monitored` and `status` shows
+`serial=NOT-MONITORED`. `reset` supports ESP UART bridges,
 not native USB. `usb-reset` re-enumerates a guarded slot; it is not a guaranteed
 power cycle and cannot manufacture a missing ROM-loader path. If BOOT/RESET
 requires a physical action, stop for an operator rather than repeatedly flashing.

@@ -22,7 +22,10 @@ from .rp2flash import Failed, poll
 
 OK, USAGE, BUSY, ABSENT, TOOL_FAILED, HELD, WRONG_KIND, NO_APP = 0, 2, 65, 66, 68, 69, 70, 71
 ESP_KINDS = {"esp-uart", "esp-usb"}
-ROM_IDS = {("303a", "0002")}  # ESP32-S2 ROM download mode (CDC); not the application
+# ESP32-S2 ROM download mode (CDC). NOT proof of ROM: an S2 application that logs over USB-CDC
+# (ESPHome `logger: hardware_uart: USB_CDC`) reuses the ROM's USB stack and keeps this ID, so after
+# a write it is settled by application output, not by the ID (MagTag, 2026-11-30).
+ROM_IDS = {("303a", "0002")}
 # Seconds (attempts: a count); each is overridable through the environment.
 WAITS = {"BENCH_ESP_REENUM_WAIT": 12, "BENCH_ESP_USB_SETTLE": 8, "BENCH_ESP_APP_WAIT": 20,
          "BENCH_ESP_OPEN_WAIT": 15, "BENCH_ESP_LINE_WAIT": 5, "BENCH_ESP_TOOL_TIMEOUT": 900,
@@ -184,6 +187,7 @@ class Operation:
             raise Failed(WRONG_KIND, f"{self.slot} holds {device['vid']}:{device['pid']} "
                                      f"({device['kind']}), not an ESP board")
         self.native = device["kind"] == "esp-usb"
+        ambiguous = None  # set when only a ROM_IDS tty is left after a successful write
         with ExitStack() as pause:
             owner = self._pause(pause)
             seq = self._seq() if owner else None
@@ -197,13 +201,23 @@ class Operation:
                 if not poll(lambda: tty_at(self.path, app_only=True), self.limits["BENCH_ESP_APP_WAIT"]):
                     message = f"{self.slot} application tty did not come back"
                     if tty_at(self.path):
-                        message += " (the board is still in ROM download mode)"
-                    if rc == OK and self.action == "write-flash":
+                        message += (" (only 303a:0002 is there: ROM download mode, or an ESP32-S2 "
+                                    "application on the ROM USB-CDC console)")
+                        if rc == OK and self.action == "write-flash":
+                            ambiguous = message  # decided by the first line, below
+                    elif rc == OK and self.action == "write-flash":
                         raise Failed(NO_APP, message)
-                    self.note(message)
+                    if not ambiguous:
+                        self.note(message)
         # The pause connection is closed here; bench-serial may reopen the tty.
         if self.action == "write-flash":
-            self._first_line(owner, seq)
+            text = self._first_line(owner, seq)
+            if ambiguous:
+                if text is None:
+                    raise Failed(NO_APP, ambiguous + "; no application output was seen, so this "
+                                 "cannot tell which. On an esp-usb slot that needs monitor=on")
+                self.note("303a:0002 after the write, but the application is printing: it runs on "
+                          "the ESP32-S2 ROM USB-CDC console (not ROM download mode)")
         return rc
 
     def _pause(self, stack):
@@ -313,6 +327,13 @@ class Operation:
 
     def _first_line(self, owner, seq):
         text = None
+        try:
+            unmonitored = serialclient.state(self.slot).get("unmonitored") if owner else None
+        except (OSError, ValueError, serialclient.ProtocolError):
+            unmonitored = None
+        if unmonitored:
+            self.note(f"bench-serial does not read {self.slot}: {unmonitored}")
+            owner = False  # it will never reopen: do not wait BENCH_ESP_OPEN_WAIT for it
         if owner:
             def is_open():
                 try:
@@ -329,6 +350,7 @@ class Operation:
                 self.note(f"bench-serial did not reopen {self.slot} within "
                           f"{self.limits['BENCH_ESP_OPEN_WAIT']:g}s")
         print(f"first-line: {text if text is not None else '(no output yet)'}", flush=True)
+        return text
 
 
 def main(argv=None):

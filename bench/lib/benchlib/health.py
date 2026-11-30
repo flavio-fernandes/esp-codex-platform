@@ -18,7 +18,7 @@ import tempfile
 import time
 
 from . import config, history, holds, locks, serialclient, usbdev
-from .serialowner import monitor_allowed
+from .serialowner import monitor_allowed, unmonitored_reason
 
 PROBE_TIMEOUT = 3
 KERNEL_PATTERNS = {"error -71": r"error -71\b", "error -110": r"error -110\b",
@@ -128,13 +128,17 @@ def collect(*, probes=None, now=None):
         info = {"present": device is not None, "kind": device["kind"] if device else None,
                 "tty": device["tty"] if device else None,
                 "serial_service": probe("serial_service", probe_service, slot),
-                "open": state.get("open", False), "paused": state.get("paused", False)}
+                "open": state.get("open", False), "paused": state.get("paused", False),
+                "monitor": options["monitor"],
+                "unmonitored": unmonitored_reason(device["kind"] if device else None, options["monitor"])}
         result["slots"][slot] = info
         # A paused slot (a flash or backup in progress) is closed on purpose: not a problem.
         if (device and monitor_allowed(device["kind"], options["monitor"]) and not info["paused"]
                 and (info["serial_service"] != "active" or not info["open"])):
             problems.append(f"{slot}: serial monitor should be open")
         hold = holds.get(slot)
+        if info["unmonitored"]:
+            notes.append(f"{slot}: {info['kind']} present but not monitored ({info['unmonitored']})")
         if hold:
             result["holds"][slot] = hold
     last = history.last_ts()

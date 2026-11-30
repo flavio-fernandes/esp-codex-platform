@@ -115,7 +115,7 @@ def test_lines_tail_wait_partial_and_write(running):
     before = client.state("SLOT1")["seq"]
     os.write(master, b"hello\r\nboot ready\ninvalid \xff\npartial")
     eventually(lambda: client.state("SLOT1")["seq"] == before + 4)
-    lines = client.tail("SLOT1", 1000)
+    lines = [line for line in client.tail("SLOT1", 1000) if not line.get("event")]
     assert [line["text"] for line in lines] == ["hello", "boot ready", "invalid \ufffd", "partial"]
     assert [line["seq"] for line in lines] == list(range(before + 1, before + 5))
     assert all(line["ts"].endswith("Z") and "." in line["ts"] for line in lines)
@@ -195,12 +195,13 @@ def test_hotplug_and_read_error(running):
 def test_ring_rotation(running):
     owner, _, _, _ = running
     with owner.cv:
+        start = owner.seq  # the attach event already took a seq
         for index in range(5100):
             owner._line(f"line {index} ".encode() + b"x" * 100)
     assert len(owner.ring) == 5000
-    assert owner.ring[0]["seq"] == 101
+    assert owner.ring[0]["seq"] == start + 101
     lines = client.tail("SLOT1", 1000)
-    assert len(lines) == 1000 and lines[-1]["seq"] == 5100
+    assert len(lines) == 1000 and lines[-1]["seq"] == start + 5100
     path = Path(owner.log.baseFilename)
     assert all(Path(str(path) + f".{n}").exists() for n in range(1, 6))
     assert not Path(str(path) + ".6").exists()
@@ -370,3 +371,43 @@ def test_a_long_newline_terminated_line_is_split_and_every_reply_fits(running, p
     lines = [l for l in client.tail("SLOT1", 1000) if l["seq"] > before]   # the client accepts every reply
     assert len(lines) == expected and all(len(l["text"].encode("utf-8")) <= 3 * MAX_LINE for l in lines)
     assert all(len(l["text"]) <= MAX_LINE for l in lines)
+
+
+def test_unmonitored_slot_refuses_then_reloads_without_restart(running, roots):
+    """2026-11-30, MagTag (ESP32-S2, 303a:0002) in an auto slot: follow/wait used to run out their
+    time and report success with no output, tail replayed the previous board, and monitor=on only
+    took effect after `systemctl restart bench-serial@SLOTn`."""
+    owner, master, device, _ = running
+    (device / "idVendor").write_text("303a\n")
+    (device / "idProduct").write_text("0002\n")
+    eventually(lambda: not client.state("SLOT1")["open"])
+    state = client.state("SLOT1")
+    assert state["kind"] == "esp-usb" and state["monitor"] == "auto" and "monitor=on" in state["unmonitored"]
+    for call in (lambda: list(client.follow("SLOT1", 1)), lambda: client.wait("SLOT1", "x", 1)):
+        with pytest.raises(client.ProtocolError) as error:
+            call()
+        assert error.value.code == "not-monitored"
+    warnings = []
+    texts = [line["text"] for line in client.tail("SLOT1", 50, warnings)]
+    assert any("attach 303a:0002 kind=esp-usb" in t and "NOT MONITORED" in t for t in texts)
+    assert warnings and "not live" in warnings[0]
+
+    (roots["etc"] / "slots.conf").write_text("SLOT1 1-1.1 monitor=on\n")
+    eventually(lambda: client.state("SLOT1")["open"])
+    assert client.state("SLOT1")["unmonitored"] is None
+    os.write(master, b"app alive\n")
+    assert client.wait("SLOT1", "alive", 1, 0)["text"] == "app alive"
+    warnings = []
+    texts = [line["text"] for line in client.tail("SLOT1", 50, warnings)]
+    assert any(t.startswith("--- bench: options") and "monitor=on" in t for t in texts) and not warnings
+
+
+def test_wait_never_matches_a_bench_event(running):
+    owner, master, device, _ = running
+    (device / "product").write_text("Swapped board\n")   # a different board: detach + attach events
+    eventually(lambda: any("Swapped board" in line["text"] for line in client.tail("SLOT1", 20)))
+    seq = client.state("SLOT1")["seq"]
+    assert client.wait("SLOT1", "", 0.05, 0) is None   # only events so far: nothing may match
+    eventually(lambda: client.state("SLOT1")["open"])
+    os.write(master, b"first real line\n")
+    assert client.wait("SLOT1", "", 1, seq)["text"] == "first real line"

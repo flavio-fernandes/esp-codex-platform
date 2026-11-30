@@ -235,8 +235,19 @@ def test_esp_usb_bounded_retries_last_without_stub(bench):
 def test_esp_usb_left_in_rom_71(bench, capsys):
     bench.scenario(write_flash=[{"rom": True}])
     assert espflash.main(["SLOT2", "write-flash", "0x0", str(bench.image())]) == 71
-    assert "still in ROM download mode" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "only 303a:0002 is there" in err and "no application output was seen" in err
     assert last_history()["rc"] == 71
+
+
+def test_s2_app_keeping_the_rom_cdc_id_is_not_71(bench, capsys, monkeypatch):
+    """MagTag, 2026-11-30: an ESPHome ESP32-S2 app logging over USB-CDC keeps 303a:0002, which the
+    helper used to report as 71 "still in ROM download mode" after every good flash."""
+    bench.scenario(write_flash=[{"rom": True}])
+    monkeypatch.setattr(espflash.Operation, "_first_line", lambda self, owner, seq: "[I][magtag:134]: MAGTAG 1")
+    assert espflash.main(["SLOT2", "write-flash", "0x0", str(bench.image())]) == 0
+    assert "ROM USB-CDC console (not ROM download mode)" in capsys.readouterr().err
+    assert last_history()["rc"] == 0
 
 
 def test_esp_usb_tty_absent_waits_then_66(bench, roots):
@@ -306,7 +317,7 @@ def test_bad_baud_env_is_usage_not_a_traceback(bench, monkeypatch, baud):
 
 def test_entry_point_usage():
     script = TESTS.parent / "bin/bench-flash-esp"
-    result = subprocess.run([str(script), "SLOT1", "write-flash", "0x0"], capture_output=True,
+    result = subprocess.run([sys.executable, "-I", str(script), "SLOT1", "write-flash", "0x0"], capture_output=True,
                             text=True, timeout=30, check=False)
     assert result.returncode == 2 and "usage" in result.stderr
 

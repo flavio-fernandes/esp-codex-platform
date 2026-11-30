@@ -1,5 +1,6 @@
 """Resolve physical USB ports without opening devices."""
 import errno
+import os
 import re
 from pathlib import Path
 from . import config
@@ -31,8 +32,28 @@ def _read(path):
 
 
 def _interfaces(devices, path):
-    # Real sysfs exposes interfaces both beneath devices and as bus symlinks.
-    return sorted(set(devices.glob(path + ":*")) | set((devices / path).glob(path + ":*")))
+    # Real sysfs exposes interfaces both beneath devices and as bus symlinks to the same
+    # directories: keep one per interface name (the nested one when both exist).
+    found = {}
+    for parent in (devices, devices / path):
+        try:
+            names = os.listdir(parent)
+        except OSError:
+            continue
+        for name in names:
+            if name.startswith(path + ":"):
+                found[name] = parent / name
+    return [found[name] for name in sorted(found)]
+
+
+TTY_NAME = re.compile(r"tty(?:ACM|USB)[0-9]+")
+
+
+def _listdir(path):
+    try:
+        return os.listdir(path)
+    except OSError:
+        return []
 
 
 def resolve(path, sysfs_root=None):
@@ -64,12 +85,18 @@ def _resolve(path, sysfs_root=None):
         value = _read(device / name)
         result[name] = int(value) if value is not None else None
     ttys, blocks = set(), set()
+    # Look only where the kernel puts them: ACM `<if>/tty/ttyACMn`, usb-serial `<if>/ttyUSBn`,
+    # SCSI disks `<if>/host*/target*/<lun>/block/sdX`. A full rglob of every interface walked
+    # ~220 sysfs nodes twice (11 ms) for an ESP32-S2; bench-serial resolves each slot 10 times a
+    # second, so one occupied slot burned ~11% of an Argon core (2026-11-30).
     for interface in _interfaces(devices, path):
-        for node in interface.rglob("*"):
-            if re.fullmatch(r"tty(?:ACM|USB)[0-9]+", node.name):
-                ttys.add("/dev/" + node.name)
-            if node.parent.name == "block":
-                blocks.add("/dev/" + node.name)
+        for name in _listdir(interface):
+            if TTY_NAME.fullmatch(name):
+                ttys.add("/dev/" + name)
+            elif name == "tty":
+                ttys.update("/dev/" + n for n in _listdir(interface / "tty") if TTY_NAME.fullmatch(n))
+            elif name.startswith("host"):
+                blocks.update("/dev/" + node.name for node in (interface / name).glob("target*/*/block/*"))
     result["tty"] = min(ttys) if ttys else None
     result["block"] = min(blocks) if blocks else None
     return result

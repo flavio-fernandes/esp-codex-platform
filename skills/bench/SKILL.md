@@ -24,13 +24,16 @@ The following is W6's `bench-agent-shell help` text (from
 ```text
 bench-agent verbs (ssh bench-agent <verb> ...):
   help                                   this text
-  status                                 slots (kind present open paused hold), camera, tool versions
+  status                                 slots (kind present monitor open paused hold), camera, tools
   health [--json]                        bench-health verdict; its exit code is passed through
   history [N]                            last N (1-200, default 20) flash-history records, JSON lines
-  serial-tail SLOTn [lines]              last lines (0-1000, default 50) of the slot's serial buffer
+  serial-tail SLOTn [lines]              last lines (0-1000, default 50) of the slot's serial buffer;
+                                         `--- bench: ... ---` lines mark attach/detach/options
   serial-wait SLOTn SECONDS PATTERN      wait <=300 s for PATTERN (may contain spaces) in new lines;
                                          JSON result; exit 0 on a match, 1 otherwise
   serial-follow SLOTn SECONDS            stream new serial lines for <=600 s
+                                         serial-wait/-follow exit 1 on a slot bench-serial does not
+                                         read (status: serial=NOT-MONITORED); serial-tail warns
   serial-write SLOTn TEXT                send TEXT + CRLF
   reset SLOTn                            EN reset (esp-uart only)
   snap [exposure=auto|N] [res=WxH]       one JPEG on stdout
@@ -51,7 +54,7 @@ bench-agent verbs (ssh bench-agent <verb> ...):
   release SLOTn                          drop your hold
 Exit codes: 0 ok, 1 failed, 2 refused/usage, 3 camera timeout, 4 truncated JPEG, 65 busy,
 66 absent, 67 never reached BOOTSEL, 68 tool failed, 69 held by another client, 70 wrong kind,
-71 application did not come back.
+71 no application evidence after a write (on ESP32-S2, 303a:0002 is ROM OR a USB-CDC app)
 ```
 
 Exception to the terse help: an RP2 **found in BOOTSEL stays there after
@@ -103,6 +106,21 @@ numbers restart when the owner restarts.
 For ESP, perform `flash-esp SLOTn flash-id` first, back up with `esp-save`, then
 `flash-esp SLOTn write-flash 0x0 < firmware.factory.bin`. Use a merged image,
 not an application-only binary at zero. See [ESP](references/esp.md).
+
+## Is bench-serial reading the slot?
+
+`status` shows `monitor=auto|on|off` and `open=yes|no` for every slot. `open=yes` means the
+bench is reading that tty now. `serial=NOT-MONITORED` (present, open=no) is **policy, not a
+fault**: under `monitor=auto` native-USB ESP boards (`kind=esp-usb`, VID 303a) are never opened,
+because a plain open can reset or wedge some of them (ESP32-S3). On such a slot `serial-wait` and
+`serial-follow` exit 1 with `not-monitored`, and `serial-tail` lines are not live (it warns).
+
+Do not retry, touch the tty or "fix" it yourself. Ask the operator to set `monitor=on` for that
+slot in `/etc/bench/slots.conf`, once the board is known to tolerate an open (LOCAL.md lists
+the proven ones). It takes effect within a second; no restart is needed. Until then, use the
+display or the camera as evidence. `--- bench: attach|detach|options ... ---` lines in tail and
+follow mark where one board (or setting) ends and the next begins. Never read an earlier
+board's lines as the current one's.
 
 ## Wi-Fi without secrets in the build
 
@@ -165,7 +183,7 @@ Interpret codes per verb; SSH preserves server codes.
 | 65 / 66 | Busy / absent (including no return after USB reset) |
 | 67 / 68 | Never reached BOOTSEL / external tool failed |
 | 69 / 70 | Held by another client / wrong board kind |
-| 71 | Helper did not confirm the application tty after flashing; check build-specific evidence independently |
+| 71 | No application evidence after a write. With "only 303a:0002 is there" the board may be in ROM **or** be an ESP32-S2 app on the ROM USB-CDC console: on a `monitor=on` slot the helper checks for output and returns 0 when the app prints. Otherwise, check a fresh display marker before asking for a reset |
 | 255 | SSH transport/authentication failure: OFF, not proof of a broken board |
 
 ## References and canonical installation

@@ -482,9 +482,9 @@ def test_status(bench, tmp_path):
     result = bench.run("status")
     assert result.returncode == 0
     lines = result.stdout.decode().splitlines()
-    assert lines[0] == "SLOT1   path=1-1.1 kind=rp2 present=yes open=yes paused=no hold=-"
-    assert lines[1] == "SLOT2   path=1-1.2 kind=esp-uart present=yes serial=not-running hold=-"
-    assert lines[2] == "SLOT3   path=1-1.3 kind=- present=no serial=not-running hold=-"
+    assert lines[0] == "SLOT1   path=1-1.1 kind=rp2 present=yes monitor=auto open=yes paused=no hold=-"
+    assert lines[1] == "SLOT2   path=1-1.2 kind=esp-uart present=yes monitor=auto serial=not-running hold=-"
+    assert lines[2] == "SLOT3   path=1-1.3 kind=- present=no monitor=auto serial=not-running hold=-"
     assert lines[3] == f"camera  present ({tmp_path}/video9) busy=no"
     assert [line.split(":")[0] for line in lines[4:]] == [
         "tool    picotool", "tool    esptool", "tool    v4l2-ctl", "tool    uhubctl"]
