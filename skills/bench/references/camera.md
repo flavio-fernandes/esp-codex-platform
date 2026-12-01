@@ -43,6 +43,7 @@ outside is refused with 2. Do not assume a camera supports focus controls.
   of the LED row across frames; changing color alone does not prove motion.
   Share a contact sheet of equipment crops rather than the raw sequence.
 - **Debugging.** Change one visible thing at a time; keep backlight consistent.
+- **Auto-exposure warm-up.** If the first frame after the camera has been idle is dark, take one more at the same auto-exposure setting before changing controls or declaring the display unreadable. Reflective e-paper needs actual room light; a bright LED is not evidence the panel is readable.
 - **Inspect.** Open every cited photo, read the fresh nonce and describe uncertainty
   honestly (for example, a blurred digit). Stats or a grayscale ASCII rendering
   alone cannot prove rendered text. If the current session has no image-capable
