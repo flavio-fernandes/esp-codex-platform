@@ -100,3 +100,12 @@ This is a reusable starter, not a device abstraction layer. Put detailed pinouts
 Home Assistant entities, UI and private evidence in downstream projects. Add one
 subsystem at a time. See [native USB recovery](docs/native-usb-recovery.md) for
 boards whose application and bootloader identities differ.
+
+## License
+
+Original project material is available under the [MIT License](LICENSE).
+Third-party dependencies are governed by their own licenses. The AWTRIX NG
+example patches include upstream code as context. The upstream code is
+subject to the [PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0).
+
+> Required Notice: Copyright © Stephan Mühl (Blueforcer) https://github.com/Blueforcer/awtrix-ng
